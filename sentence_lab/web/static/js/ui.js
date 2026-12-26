@@ -22,11 +22,37 @@ ACT.fold = b => {
   f[b.dataset.id] = !closed; LS.set('folds', f); b.setAttribute('aria-expanded', !closed);
 };
 
+/* Keep keyboard navigation inside the topmost dialog, including after it redraws. */
+const modalTabStops = el => $$('a[href],button,input,select,textarea,summary,[tabindex]', el)
+  .filter(x => x.tabIndex >= 0 && !x.matches(':disabled') && x.getClientRects().length && getComputedStyle(x).visibility === 'visible');
+const topModal = () => $('#modal-root').lastElementChild;
+document.addEventListener('keydown', e => {
+  const el = topModal();
+  if (!el || e.defaultPrevented) return;
+  if (e.key === 'Escape') {
+    e.preventDefault(); e.stopPropagation(); $('[data-m=x]', el).click();
+  } else if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    const tabs = modalTabStops(el), at = tabs.indexOf(document.activeElement);
+    if (at < 0 || (e.shiftKey ? at === 0 : at === tabs.length - 1)) {
+      e.preventDefault(); (e.shiftKey ? tabs[tabs.length - 1] : tabs[0])?.focus();
+    }
+  }
+}, true);
+document.addEventListener('focusin', e => {
+  const el = topModal();
+  if (el && !el.contains(e.target)) modalTabStops(el)[0]?.focus();
+});
+
 function modal({title, body, actions = [], wide = false, onOpen}) {
   return new Promise(resolve => {
+    const opener = document.activeElement;
     const el = document.createElement('div'); el.className = 'overlay';
-    el.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-label="${esc(title)}"><div class="mh"><h3>${esc(title)}</h3><button class="icon-btn" data-m="x" aria-label="Close">${ic('x')}</button></div><div class="mb">${body}</div>${actions.length ? `<div class="mf">${actions.map((a, i) => `<button class="btn ${a.cls || ''}" data-m="${i}">${esc(a.label)}</button>`).join('')}</div>` : ''}</div>`;
-    const close = v => { el.remove(); resolve(v); };
+    el.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="mh"><h3>${esc(title)}</h3><button class="icon-btn" data-m="x" aria-label="Close">${ic('x')}</button></div><div class="mb">${body}</div>${actions.length ? `<div class="mf">${actions.map((a, i) => `<button class="btn ${a.cls || ''}" data-m="${i}">${esc(a.label)}</button>`).join('')}</div>` : ''}</div>`;
+    const close = v => {
+      el.remove();
+      if (opener?.isConnected) opener.focus({preventScroll: true});
+      resolve(v);
+    };
     el.addEventListener('click', e => {
       if (e.target === el) return close(null);
       const b = e.target.closest('[data-m]'); if (!b) return; if (b.dataset.m === 'x') return close(null);
@@ -34,10 +60,11 @@ function modal({title, body, actions = [], wide = false, onOpen}) {
       close('value' in a ? a.value : true);
     });
     el.addEventListener('keydown', e => {
-      if (e.key === 'Escape') close(null);
       if (e.key === 'Enter' && e.target.tagName === 'INPUT') { const p = $('.mf .btn.primary', el); p && p.click(); }
     });
-    $('#modal-root').appendChild(el); ($('input,textarea,select', el) || $('[data-m=x]', el))?.focus(); onOpen?.(el);
+    $('#modal-root').appendChild(el);
+    (modalTabStops(el).find(x => x.matches('input,textarea,select')) || $('[data-m=x]', el)).focus();
+    onOpen?.(el);
   });
 }
 const askText = (title, label, value = '', list = []) => modal({title, body: `<label class="f">${esc(label)}<input class="input" id="mv" value="${esc(value)}" list="mlist"><datalist id="mlist">${list.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>`,
